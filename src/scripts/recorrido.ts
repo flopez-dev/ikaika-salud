@@ -3,9 +3,10 @@
  *
  * Ritmo: la sección se divide en un tramo por parada (el primero es el del titular). Cada tramo
  * tiene una `lectura` (el texto de la parada visible y la cámara quieta en su fotograma) y un
- * `trayecto` (la cámara avanza hasta la parada siguiente a velocidad constante, frenando solo
- * al principio y al final). Los trayectos miden distinto según lo que dura ese trozo del vídeo,
- * y el ritmo cambia entre móvil y escritorio (src/lib/recorrido.ts).
+ * `trayecto` (la cámara avanza hasta la parada siguiente, arrancando y frenando suave). El
+ * trayecto no avanza el vídeo a velocidad constante sino a ritmo de lo que se mueve la imagen
+ * (src/lib/curva.ts): en un barrido rápido de cámara, cada píxel de scroll avanza menos vídeo.
+ * El ritmo cambia entre móvil y escritorio (src/lib/recorrido.ts).
  *
  * Todo lo que se mueve depende de la posición del scroll, no del tiempo: los textos entran
  * (escalonados) y salen y la imagen se acerca un poco a mitad de cada tramo. Así todo sigue al
@@ -21,10 +22,11 @@
  * Con movimiento reducido no se descarga el vídeo: cada parada enseña su foto, y solo hay
  * fundidos (sin desplazamientos ni zoom).
  */
+import { distanciaEn, duracion, fps, tiempoEn, total } from '../lib/curva';
 
 const CONSULTA_MOVIL = '(max-width: 1023px)';
 /** Constante de tiempo del suavizado con rueda (ms): ~3τ para alcanzar el objetivo. */
-const TAU_RUEDA = 70;
+const TAU_RUEDA = 130;
 /** Tiempo máximo para bajar el vídeo antes de quedarse con las fotos (ms). */
 const TIMEOUT_VIDEO = 20_000;
 /** Fracción del trayecto en la que la cámara acelera (al salir) y frena (al llegar). */
@@ -69,10 +71,8 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
   const movil = window.matchMedia(CONSULTA_MOVIL);
   const tactil = window.matchMedia('(pointer: coarse)');
   const todos: { movil: Tramo[]; escritorio: Tramo[] } = JSON.parse(raiz.dataset.tramos ?? '{}');
-  const duracion = Number(raiz.dataset.duracion);
   const tiempos: number[] = JSON.parse(raiz.dataset.tiempos ?? '[]');
-  const total = Number(raiz.dataset.total);
-  const fps = Number(raiz.dataset.fps);
+  const distancias = [...tiempos, duracion].map(distanciaEn);
   const n = paneles.length;
   const piezas = paneles.map((p) => [...p.querySelectorAll<HTMLElement>('.card-body > *')]);
 
@@ -102,15 +102,17 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
     return i;
   };
 
-  /** Segundo del vídeo para una posición. */
+  /** Segundo del vídeo para una posición: avanza la distancia del tramo, no el tiempo. */
   const tiempoPara = (s: number) => {
     const i = tramoDe(s);
     const { lectura, trayecto } = tramos[i];
     const local = s - inicios[i];
-    const desde = tiempos[i] ?? 0;
-    const hasta = i < n - 1 ? (tiempos[i + 1] ?? duracion) : duracion;
-    if (local <= lectura) return desde;
-    return desde + avanceCamara(Math.min((local - lectura) / trayecto, 1)) * (hasta - desde);
+    if (local <= lectura) return tiempos[i];
+    const desde = distancias[i];
+    const hasta = distancias[i + 1];
+    return tiempoEn(
+      desde + avanceCamara(Math.min((local - lectura) / trayecto, 1)) * (hasta - desde),
+    );
   };
 
   /** Cuánto ha entrado (0..1) y cuánto queda (0..1) del panel j. */
@@ -149,8 +151,11 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
       const { entra, queda } = visibilidad(s, j);
       const visible = entra > 0 && queda > 0;
       const activo = entra * queda > 0.5;
-      estilo(panel, `${r3(queda)}|${visible}|${activo}`, () => {
-        panel.style.opacity = String(r3(queda));
+      // El panel (en escritorio, la tarjeta) aparece en la primera mitad de la entrada, a la
+      // vez que su primera pieza: así no se ve una tarjeta vacía esperando al texto.
+      const opacidad = Math.min(queda, limitar(entra * 2));
+      estilo(panel, `${r3(opacidad)}|${r3(queda)}|${visible}|${activo}`, () => {
+        panel.style.opacity = String(r3(opacidad));
         panel.style.transform =
           reducido || queda === 1 ? '' : `translateY(${r3((queda - 1) * 12)}px)`;
         panel.style.visibility = visible ? 'visible' : 'hidden';

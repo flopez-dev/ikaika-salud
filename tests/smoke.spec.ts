@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import curva from '../src/lib/recorrido-curva.json' with { type: 'json' };
 
 // '' (no '/') para la home: con un baseURL que acaba en `/ikaika-salud/`, un path que empiece
 // por '/' resuelve contra el origen y se sale del base path.
@@ -49,12 +50,11 @@ test('el recorrido avanza con el scroll, se para en cada parada y vuelve atrás 
     return Math.round(r.offsetTop + r.offsetHeight / 2 - innerHeight);
   });
   await page.evaluate((y) => window.scrollTo(0, y), mitad);
-  await expect.poll(fotograma, { timeout: 5_000 }).toBeGreaterThan(300);
+  await expect.poll(fotograma, { timeout: 5_000 }).toBeGreaterThan(200);
   const enMedio = await fotograma();
   await expect(page.locator('[data-panel]').first()).not.toHaveAttribute('data-activo');
 
-  // En una parada la cámara se queda en su fotograma (360, src/lib/recorrido.ts) y se ve su
-  // texto. Se baja como el enlace del menú (ancla arriba) y sin `smooth`: `scrollIntoViewIfNeeded()` centra el ancla, lo que
+  // En una parada la cámara se queda en su fotograma (recorrido-curva.json) y se ve su texto. Se baja como el enlace del menú (ancla arriba) y sin `smooth`: `scrollIntoViewIfNeeded()` centra el ancla, lo que
   // deja el scroll en el trayecto anterior, y con el scroll suave depende de lo rápida que vaya
   // la máquina (en CI fallaba).
   await page.evaluate(() =>
@@ -62,8 +62,9 @@ test('el recorrido avanza con el scroll, se para en cada parada y vuelve atrás 
       .getElementById('parada-fisioterapia')!
       .scrollIntoView({ block: 'start', behavior: 'instant' }),
   );
-  await expect.poll(fotograma, { timeout: 5_000 }).toBeGreaterThanOrEqual(358);
-  await expect.poll(fotograma, { timeout: 5_000 }).toBeLessThanOrEqual(362);
+  const parada = curva.paradas[1];
+  await expect.poll(fotograma, { timeout: 5_000 }).toBeGreaterThanOrEqual(parada - 2);
+  await expect.poll(fotograma, { timeout: 5_000 }).toBeLessThanOrEqual(parada + 2);
   await expect(page.locator('[data-panel]').nth(2)).toHaveAttribute('data-activo');
 
   // Al volver arriba, la cámara retrocede y se ve otra vez el titular.

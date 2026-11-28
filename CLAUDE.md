@@ -30,30 +30,34 @@ como `{{marcador}}`.
   depende de `SITE_URL`/`BASE_PATH`, y con `NOINDEX_SITE=true` cierra todo).
 - `src/layouts/Base.astro` — layout único: `<head>` (canonical, Open Graph, favicon, `noindex`) y
   el enlace «Ir al contenido». Toda página lleva `<main id="main">`.
+- `herramientas/` — `montar_recorrido.py`, que monta y codifica el vídeo del recorrido.
 - `src/components/` — una sección por componente. `Recorrido.astro` es la escena fija (vídeo a
   pantalla completa + texto de la parada: abajo con un velo `neutral` en móvil, en una tarjeta
   `neutral` a la izquierda en escritorio) dentro de una sección alta; `Icono.astro`, los iconos
   de Phosphor en línea.
 - `src/scripts/recorrido.ts` — scroll → parada e instante del vídeo. Cada parada es un tramo de
-  `lectura` (texto visible, cámara quieta en la parada) + `trayecto` (la cámara avanza), con el
-  trayecto proporcional a lo que dura ese trozo del vídeo y más corto en móvil. Todo lo que se
-  mueve (texto que entra escalonado y sale, acercamiento) se calcula de la posición del scroll
-  en cada fotograma, sin transiciones CSS por tiempo; en táctil el vídeo va pegado al dedo (sin
-  suavizado). El vídeo se sirve como Blob y se pone con `currentTime`, con un solo seek
-  pendiente a la vez: `d.mp4` en escritorio, `m.mp4` en móvil. Si falla o tarda más de 20 s, se
-  quedan las fotos de las paradas relevándose con el scroll. Con movimiento reducido no descarga
-  nada y enseña la foto de la parada.
+  `lectura` (texto visible, cámara quieta en la parada) + `trayecto` (la cámara avanza). El
+  trayecto no avanza el vídeo a velocidad constante sino a ritmo de cuánto se mueve la imagen
+  (`src/lib/curva.ts`): en un barrido rápido de cámara cada píxel de scroll avanza menos vídeo,
+  y así se ve igual de fluido. Todo lo que se mueve (texto que entra escalonado y sale,
+  acercamiento) se calcula de la posición del scroll en cada fotograma, sin transiciones CSS por
+  tiempo; en táctil el vídeo va pegado al dedo y con rueda hay un suavizado corto. El vídeo se
+  sirve como Blob y se pone con `currentTime`, con un solo seek pendiente a la vez: `d.mp4` en
+  escritorio, `m.mp4` en móvil. Si falla o tarda más de 20 s, se quedan las fotos de las paradas
+  relevándose con el scroll. Con movimiento reducido no descarga nada y enseña la foto de la
+  parada.
 - `src/lib/` — datos fuera del marcado: `sitio.ts`, `contacto.ts` (teléfono, WhatsApp,
-  horario, legales), `recorrido.ts` (paradas con su fotograma del vídeo, `ritmo` y `tramos` del
-  scroll por dispositivo, servicios, motivos, equipo, FAQ) y `withBase.ts`.
-- `public/recorrido/` — el vídeo real (original: `VideoIkaika.MOV`, 848×464, 30 fps, 73,6 s;
-  no se sube al repo) en `d.mp4` (escritorio, nativo) y `m.mp4` (móvil, recorte central 9:16), y
-  `parada-N.webp`: el fotograma de cada parada (la 1 es el fotograma 0), que hace de póster y de
-  respaldo. Si cambia el vídeo, regenerar todo y volver a elegir los `tiempo` de
-  `src/lib/recorrido.ts` (fotograma con poco movimiento y lo importante en el centro):
-  - `d.mp4`: `ffmpeg -i VideoIkaika.MOV -an -vf "unsharp=5:5:0.6:5:5:0.0" -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -g 8 -keyint_min 8 -sc_threshold 0 -movflags +faststart d.mp4`
-  - `m.mp4`: igual con `-vf "crop=262:464,unsharp=…"`, `-crf 23 -g 4 -keyint_min 4`.
-  - Fotos: `ffmpeg -i VideoIkaika.MOV -vf "select='eq(n\,FOTOGRAMA)'" -fps_mode passthrough -frames:v 1 -c:v libwebp -quality 85 parada-N.webp`.
+  horario, legales), `recorrido.ts` (paradas, `ritmo` y `tramos` del scroll por dispositivo,
+  servicios, motivos, equipo, FAQ), `curva.ts` + `recorrido-curva.json` (fotogramas de las
+  paradas y distancia que recorre la imagen; el JSON lo genera la herramienta de montaje, no se
+  edita a mano) y `withBase.ts`.
+- `public/recorrido/` — `d.mp4` (escritorio, 848×464), `m.mp4` (móvil, recorte central 9:16) y
+  `parada-N.webp` (el fotograma de cada parada; la 1 es el primero), que hace de póster y de
+  respaldo. Todo sale de `herramientas/montar_recorrido.py <VideoIkaika.MOV>` (Python + ffmpeg),
+  que también escribe `src/lib/recorrido-curva.json`. El original (848×464, 30 fps, 73,6 s) no
+  se sube al repo. El montaje se queda con ~34 s: fachada → recepción → sala 1, la sala 3 y el
+  gimnasio hasta el logo, con dos fundidos; quita los barridos de ida y vuelta, los pasillos y
+  las salas repetidas. Cortes, fundidos y paradas se cambian arriba del script.
 - `src/styles/global.css` — Tailwind, daisyUI, el tema `ikaika`, Manrope y los estilos de
   texto con nombre (`heading-1`, `body-3`, `caption-3`…). Único `.css`.
 

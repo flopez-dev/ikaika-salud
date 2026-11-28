@@ -3,15 +3,16 @@
  * 2026), salvo las fichas del equipo, resumidas de su página /nosotras.
  */
 
+import { distanciaEn, duracion, fotogramasParadas, fps } from './curva';
+
 /**
  * Paradas del recorrido por la clínica.
  *
- * El recorrido es un vídeo real de la clínica, continuo y sin cortes (848×464, 30 fps).
- * `tiempo` es el fotograma del vídeo en el que se para la cámara, escrito como
- * `fotograma / 30`: uno con poco movimiento (nítido) y con lo importante en el centro, que es
- * lo que queda en móvil. `foto` es ese mismo fotograma en WebP: póster mientras carga el vídeo,
- * respaldo si falla y la vista con movimiento reducido o sin JS. Si cambia el vídeo, hay que
- * volver a elegir los fotogramas y a sacar las fotos.
+ * El recorrido es un montaje del vídeo real de la clínica (848×464, 30 fps) hecho con
+ * herramientas/montar_recorrido.py, que también elige el fotograma de cada parada (uno con poco
+ * movimiento y lo importante en el centro, que es lo que queda en móvil) y lo guarda en
+ * recorrido-curva.json. `foto` es ese mismo fotograma en WebP: póster mientras carga el vídeo,
+ * respaldo si falla y la vista con movimiento reducido o sin JS.
  */
 export interface Parada {
   id: string;
@@ -24,20 +25,16 @@ export interface Parada {
   enlaces: { texto: string; href: string }[];
 }
 
-/** Duración del vídeo (s) y fotogramas por segundo. */
-export const duracionRecorrido = 73.6;
-export const fotogramas = { total: 2208, fps: 30 } as const;
-
 /**
  * Ritmo del scroll, en alturas de pantalla (vh). Cada parada tiene una `lectura` (texto visible
- * y la cámara quieta en la parada) y un trayecto (la cámara avanza hasta la siguiente). Los
- * trayectos del vídeo duran de 4 a 30 s, así que el del scroll es proporcional a su duración
- * (`vhPorSegundo`), con un mínimo. En móvil es más corto: el dedo recorre menos pantalla por
- * gesto y un tramo largo sin cambios parece que no responde.
+ * y la cámara quieta en la parada) y un trayecto (la cámara avanza hasta la siguiente). Todos
+ * los trayectos suman `vhTrayectos`, repartidos según la distancia que recorre la imagen en
+ * cada uno (src/lib/curva.ts), con un mínimo. En móvil es más corto: el dedo recorre menos
+ * pantalla por gesto y un tramo largo sin cambios parece que no responde.
  */
 export const ritmo = {
-  movil: { lectura: 45, vhPorSegundo: 5, trayectoMinimo: 60 },
-  escritorio: { lectura: 80, vhPorSegundo: 8, trayectoMinimo: 80 },
+  movil: { lectura: 50, vhTrayectos: 720, trayectoMinimo: 80 },
+  escritorio: { lectura: 80, vhTrayectos: 1500, trayectoMinimo: 120 },
 } as const;
 
 export type Ritmo = (typeof ritmo)[keyof typeof ritmo];
@@ -45,6 +42,8 @@ export interface Tramo {
   lectura: number;
   trayecto: number;
 }
+
+const tiempoParada = (i: number) => fotogramasParadas[i] / fps;
 
 export const hero = {
   titulo: 'Clínica de fisioterapia en Albacete — Ikaika Salud',
@@ -58,7 +57,7 @@ export const paradas: Parada[] = [
   {
     id: 'parada-instalaciones',
     lugar: 'Instalaciones',
-    tiempo: 120 / 30,
+    tiempo: tiempoParada(0),
     foto: '/recorrido/parada-2.webp',
     titulo: 'Instalaciones',
     textos: [
@@ -70,7 +69,7 @@ export const paradas: Parada[] = [
   {
     id: 'parada-fisioterapia',
     lugar: 'Sala de tratamiento',
-    tiempo: 360 / 30,
+    tiempo: tiempoParada(1),
     foto: '/recorrido/parada-3.webp',
     titulo: 'Fisioterapia',
     textos: [
@@ -81,7 +80,7 @@ export const paradas: Parada[] = [
   {
     id: 'parada-suelo-pelvico',
     lugar: 'Sala de tratamiento',
-    tiempo: 987 / 30,
+    tiempo: tiempoParada(2),
     foto: '/recorrido/parada-4.webp',
     titulo: 'Fisioterapia de suelo pélvico',
     textos: [
@@ -96,7 +95,7 @@ export const paradas: Parada[] = [
   {
     id: 'parada-ejercicio',
     lugar: 'Sala de ejercicio',
-    tiempo: 1869 / 30,
+    tiempo: tiempoParada(3),
     foto: '/recorrido/parada-5.webp',
     titulo: 'Entrenamiento funcional',
     textos: [
@@ -115,10 +114,13 @@ export const paradas: Parada[] = [
  * trayecto hasta la parada siguiente (el último, hasta el final del vídeo).
  */
 export const tramos = (r: Ritmo): Tramo[] => {
-  const tiempos = [0, ...paradas.map((p) => p.tiempo), duracionRecorrido];
+  const tiempos = [0, ...paradas.map((p) => p.tiempo), duracion];
   return tiempos.slice(0, -1).map((t, i) => ({
     lectura: r.lectura,
-    trayecto: Math.max(r.trayectoMinimo, Math.round((tiempos[i + 1] - t) * r.vhPorSegundo)),
+    trayecto: Math.max(
+      r.trayectoMinimo,
+      Math.round((distanciaEn(tiempos[i + 1]) - distanciaEn(t)) * r.vhTrayectos),
+    ),
   }));
 };
 

@@ -14,15 +14,7 @@
  */
 import Icono from './Icono.astro';
 import { contacto } from '../lib/contacto';
-import {
-  hero,
-  paradas,
-  duracionRecorrido,
-  fotogramas,
-  ritmo,
-  tramos,
-  type Tramo,
-} from '../lib/recorrido';
+import { hero, paradas, ritmo, tramos, type Tramo } from '../lib/recorrido';
 import { withBase } from '../lib/withBase';
 
 const fotos = [
@@ -38,7 +30,10 @@ const fotos = [
     src: paradas[1].foto,
     alt: 'Sala de tratamiento con camilla, silla blanca y ventana con cortina',
   },
-  { src: paradas[2].foto, alt: 'Sala de tratamiento con camilla, mueble con lavabo y una planta' },
+  {
+    src: paradas[2].foto,
+    alt: 'Sala de tratamiento con camilla de tres cuerpos, mueble con lavabo y una planta',
+  },
   {
     src: paradas[3].foto,
     alt: 'Sala de ejercicio con fitballs, una bicicleta estática y el logotipo iluminado en la pared',
@@ -65,11 +60,8 @@ const claseTextoSecundario = 'text-neutral-content/90';
   class="recorrido relative"
   style={`--alto-m: ${alto(tramosMovil)}; --alto-d: ${alto(tramosEscritorio)}`}
   data-recorrido
-  data-duracion={duracionRecorrido}
   data-tiempos={JSON.stringify([0, ...paradas.map((p) => p.tiempo)])}
   data-tramos={JSON.stringify({ movil: tramosMovil, escritorio: tramosEscritorio })}
-  data-total={fotogramas.total}
-  data-fps={fotogramas.fps}
   data-video-movil={withBase('/recorrido/m.mp4')}
   data-video-escritorio={withBase('/recorrido/d.mp4')}
 >
