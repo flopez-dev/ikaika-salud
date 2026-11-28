@@ -6,7 +6,7 @@
  */
 import curva from './recorrido-curva.json';
 
-export const { fps, total, paradas: fotogramasParadas } = curva;
+export const { fps, total, paradas: fotogramasParadas, distanciaTotal } = curva;
 export const duracion = (total - 1) / fps;
 
 const d = curva.distancia;

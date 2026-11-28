@@ -55,9 +55,13 @@ como `{{marcador}}`.
   `parada-N.webp` (el fotograma de cada parada; la 1 es el primero), que hace de póster y de
   respaldo. Todo sale de `herramientas/montar_recorrido.py <VideoIkaika.MOV>` (Python + ffmpeg),
   que también escribe `src/lib/recorrido-curva.json`. El original (848×464, 30 fps, 73,6 s) no
-  se sube al repo. El montaje se queda con ~34 s: fachada → recepción → sala 1, la sala 3 y el
-  gimnasio hasta el logo, con dos fundidos; quita los barridos de ida y vuelta, los pasillos y
-  las salas repetidas. Cortes, fundidos y paradas se cambian arriba del script.
+  se sube al repo. El montaje (~48 s) es el camino real sin cortes entre sitios distintos: solo
+  quita dos rodeos en los que la cámara se gira y vuelve al mismo encuadre (sala 1 y sala 3),
+  con cortes «casados» entre fotogramas casi iguales y un fundido de 0,2-0,3 s; si el color
+  cambia en el corte, el trozo siguiente empieza igualado y vuelve a su color en 1,5 s. En la
+  sala 3 la cámara cambia de sentido en el corte, por eso la parada de Suelo pélvico está justo
+  ahí (`("corte", 2)`). Cortes, fundidos y paradas se cambian arriba del script; el ritmo
+  (`vhPorDistancia`) no hay que tocarlo si cambia el montaje.
 - `src/styles/global.css` — Tailwind, daisyUI, el tema `ikaika`, Manrope y los estilos de
   texto con nombre (`heading-1`, `body-3`, `caption-3`…). Único `.css`.
 

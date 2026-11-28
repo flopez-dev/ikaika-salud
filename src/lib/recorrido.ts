@@ -3,7 +3,7 @@
  * 2026), salvo las fichas del equipo, resumidas de su página /nosotras.
  */
 
-import { distanciaEn, duracion, fotogramasParadas, fps } from './curva';
+import { distanciaEn, distanciaTotal, duracion, fotogramasParadas, fps } from './curva';
 
 /**
  * Paradas del recorrido por la clínica.
@@ -27,14 +27,14 @@ export interface Parada {
 
 /**
  * Ritmo del scroll, en alturas de pantalla (vh). Cada parada tiene una `lectura` (texto visible
- * y la cámara quieta en la parada) y un trayecto (la cámara avanza hasta la siguiente). Todos
- * los trayectos suman `vhTrayectos`, repartidos según la distancia que recorre la imagen en
- * cada uno (src/lib/curva.ts), con un mínimo. En móvil es más corto: el dedo recorre menos
+ * y la cámara quieta en la parada) y un trayecto (la cámara avanza hasta la siguiente). Cada
+ * trayecto mide `vhPorDistancia` vh por cada 1000 unidades de distancia que recorre la imagen
+ * en él (src/lib/curva.ts), con un mínimo: así la velocidad no cambia si cambia el montaje. En móvil es más corto: el dedo recorre menos
  * pantalla por gesto y un tramo largo sin cambios parece que no responde.
  */
 export const ritmo = {
-  movil: { lectura: 50, vhTrayectos: 720, trayectoMinimo: 80 },
-  escritorio: { lectura: 80, vhTrayectos: 1500, trayectoMinimo: 120 },
+  movil: { lectura: 50, vhPorDistancia: 208, trayectoMinimo: 80 },
+  escritorio: { lectura: 80, vhPorDistancia: 434, trayectoMinimo: 120 },
 } as const;
 
 export type Ritmo = (typeof ritmo)[keyof typeof ritmo];
@@ -119,7 +119,10 @@ export const tramos = (r: Ritmo): Tramo[] => {
     lectura: r.lectura,
     trayecto: Math.max(
       r.trayectoMinimo,
-      Math.round((distanciaEn(tiempos[i + 1]) - distanciaEn(t)) * r.vhTrayectos),
+      Math.round(
+        (((distanciaEn(tiempos[i + 1]) - distanciaEn(t)) * distanciaTotal) / 1000) *
+          r.vhPorDistancia,
+      ),
     ),
   }));
 };
