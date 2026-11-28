@@ -30,3 +30,5 @@ blob-report/
 
 # Fotos originales y clips crudos de Higgsfield (33 MB): fuente del recorrido, no se publican
 src/photos/
+
+__pycache__/

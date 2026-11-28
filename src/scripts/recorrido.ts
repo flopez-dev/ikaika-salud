@@ -1,43 +1,34 @@
 /**
  * Recorrido controlado por el scroll.
  *
- * Ritmo: la sección se divide en un tramo por parada. Cada tramo tiene una `lectura` (el
- * texto de la parada visible y la cámara en su fotograma) y un `trayecto` (la cámara avanza
- * hasta la parada siguiente a velocidad constante, frenando solo al principio y al final).
- * El ritmo es distinto en móvil y en escritorio (src/lib/recorrido.ts).
+ * Ritmo: la sección se divide en un tramo por parada (el primero es el del titular). Cada tramo
+ * tiene una `lectura` (el texto de la parada visible y la cámara quieta en su fotograma) y un
+ * `trayecto` (la cámara avanza hasta la parada siguiente, arrancando y frenando suave). El
+ * trayecto no avanza el vídeo a velocidad constante sino a ritmo de lo que se mueve la imagen
+ * (src/lib/curva.ts): en un barrido rápido de cámara, cada píxel de scroll avanza menos vídeo.
+ * El ritmo cambia entre móvil y escritorio (src/lib/recorrido.ts).
  *
  * Todo lo que se mueve depende de la posición del scroll, no del tiempo: los textos entran
- * (escalonados) y salen, la foto nítida se funde con la secuencia y la imagen se acerca un
- * poco durante la lectura. Así todo sigue al dedo, se puede invertir a mitad y nada se queda
- * a medias. En táctil la imagen va pegada al scroll; con rueda, un suavizado corto por tiempo
- * reparte cada golpe de rueda.
+ * (escalonados) y salen y la imagen se acerca un poco a mitad de cada tramo. Así todo sigue al
+ * dedo, se puede invertir a mitad y nada se queda a medias. En táctil el vídeo va pegado al
+ * scroll; con rueda, un suavizado corto por tiempo reparte cada golpe de rueda.
  *
- * Imagen: en móvil, la secuencia en `m.mp4` puesta en un <video> (servido como Blob); en
- * escritorio, fotogramas WebP pintados en un <canvas>, que también es el respaldo del móvil.
- * Canvas: entre el fotograma n y el n+1
- * se pinta n y encima n+1 con opacidad proporcional, así que con scroll lento no se nota el
- * paso de uno a otro. Se cargan primero 1 de cada 8 fotogramas (el recorrido funciona casi en
- * seguida) y luego el resto, empezando por los más cercanos a donde está el visitante; si
- * falta el fotograma exacto se pinta el cargado más próximo. Mientras no hay ninguno, se ve
- * la foto de la parada.
+ * Imagen: el vídeo real de la clínica en un <video>, servido como Blob (siempre buscable, aunque
+ * el servidor no admita rangos) y puesto con `currentTime`, con un solo seek pendiente a la vez
+ * para que un gesto rápido no lo congele. `m.mp4` (recortado en vertical) en móvil y `d.mp4` en
+ * escritorio. Hasta que el vídeo pinta su primer fotograma se ve la foto de la parada (el mismo
+ * fotograma); si falla o tarda más de 20 s, las fotos de las paradas se relevan con el scroll.
  *
- * Nitidez: la secuencia es más blanda que las fotos reales, así que mientras se lee una
- * parada se ve su foto original encima del canvas; al fundirse se desenfoca un poco, para
- * que no se vean dos imágenes de nitidez distinta superpuestas.
- *
- * Con movimiento reducido no se descarga la secuencia: cada parada enseña su foto, y solo
- * hay fundidos (sin desplazamientos, zoom ni desenfoque).
+ * Con movimiento reducido no se descarga el vídeo: cada parada enseña su foto, y solo hay
+ * fundidos (sin desplazamientos ni zoom).
  */
+import { distanciaEn, duracion, fps, tiempoEn, total } from '../lib/curva';
 
 const CONSULTA_MOVIL = '(max-width: 1023px)';
 /** Constante de tiempo del suavizado con rueda (ms): ~3τ para alcanzar el objetivo. */
-const TAU_RUEDA = 70;
-/** Peticiones de fotogramas simultáneas. */
-const PARALELO = 6;
-/** Tiempo máximo para bajar el vídeo móvil antes de caer a la secuencia de imágenes (ms). */
+const TAU_RUEDA = 130;
+/** Tiempo máximo para bajar el vídeo antes de quedarse con las fotos (ms). */
 const TIMEOUT_VIDEO = 20_000;
-/** Primera pasada de carga: 1 de cada N fotogramas. */
-const SALTO_INICIAL = 8;
 /** Fracción del trayecto en la que la cámara acelera (al salir) y frena (al llegar). */
 const FRENADA = 0.15;
 /** Fracción del trayecto (al final del anterior) en la que entra el texto de una parada. */
@@ -46,12 +37,10 @@ const ENTRADA_TEXTO = 0.25;
 const SALIDA_TEXTO = 0.12;
 /** Desfase entre los elementos de un panel al entrar, en fracción de la entrada. */
 const ESCALONADO = 0.18;
-/** Fracción del trayecto, al salir y al llegar, en la que se funde la foto nítida. */
-const MARGEN_FOTO = 0.08;
+/** Fracción del trayecto en la que una foto releva a la anterior cuando no hay vídeo. */
+const RELEVO_FOTO = 0.2;
 /** Acercamiento máximo de la imagen a mitad de cada tramo. */
 const ZOOM = 0.03;
-/** Desenfoque máximo de la foto nítida mientras se funde (px). */
-const DESENFOQUE = 2;
 
 const limitar = (x: number) => Math.min(Math.max(x, 0), 1);
 const salida = (x: number) => 1 - (1 - x) ** 3;
@@ -64,94 +53,87 @@ const avanceCamara = (x: number) => {
   return v * (x - FRENADA / 2);
 };
 
-interface Ritmo {
+interface Tramo {
   lectura: number;
   trayecto: number;
 }
 
 export function iniciarRecorrido(raiz: HTMLElement): void {
   const escena = raiz.querySelector<HTMLElement>('.escena');
-  const marco = raiz.querySelector<HTMLElement>('[data-marco]');
   const zoom = raiz.querySelector<HTMLElement>('[data-zoom]');
-  const lienzo = raiz.querySelector<HTMLCanvasElement>('[data-lienzo]');
   const video = raiz.querySelector<HTMLVideoElement>('[data-video]');
   const pista = raiz.querySelector<HTMLElement>('[data-pista]');
   const paneles = [...raiz.querySelectorAll<HTMLElement>('[data-panel]')];
   const fotos = [...raiz.querySelectorAll<HTMLImageElement>('[data-foto]')];
-  const ctx = lienzo?.getContext('2d');
-  if (!escena || !marco || !zoom || !lienzo || !ctx || !video || paneles.length === 0) return;
+  if (!escena || !zoom || !video || paneles.length === 0) return;
 
   const reducido = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const movil = window.matchMedia(CONSULTA_MOVIL);
   const tactil = window.matchMedia('(pointer: coarse)');
-  const ritmos: { movil: Ritmo; escritorio: Ritmo } = JSON.parse(raiz.dataset.ritmo ?? '{}');
-  const duracion = Number(raiz.dataset.duracion);
+  const todos: { movil: Tramo[]; escritorio: Tramo[] } = JSON.parse(raiz.dataset.tramos ?? '{}');
   const tiempos: number[] = JSON.parse(raiz.dataset.tiempos ?? '[]');
-  const total = Number(raiz.dataset.total);
-  const fps = Number(raiz.dataset.fps);
+  const distancias = [...tiempos, duracion].map(distanciaEn);
   const n = paneles.length;
   const piezas = paneles.map((p) => [...p.querySelectorAll<HTMLElement>('.card-body > *')]);
 
   // ---------- geometría (se recalcula al cambiar el tamaño) ----------
-  let { lectura, trayecto } = ritmos.escritorio;
-  let tramo = lectura + trayecto;
+  let tramos: Tramo[] = todos.escritorio;
+  /** Inicio de cada tramo y final del último, en unidades de ritmo (vh). */
+  let inicios: number[] = [0];
   let arriba = 0;
   let pxPorUnidad = 1;
   const medir = () => {
-    ({ lectura, trayecto } = movil.matches ? ritmos.movil : ritmos.escritorio);
-    tramo = lectura + trayecto;
+    tramos = movil.matches ? todos.movil : todos.escritorio;
+    inicios = [0];
+    for (const t of tramos) inicios.push(inicios[inicios.length - 1] + t.lectura + t.trayecto);
     arriba = raiz.getBoundingClientRect().top + window.scrollY;
-    pxPorUnidad = Math.max(raiz.offsetHeight - escena.offsetHeight, 1) / (n * tramo);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const ancho = Math.round(marco.clientWidth * dpr);
-    const alto = Math.round(marco.clientHeight * dpr);
-    if (lienzo.width !== ancho || lienzo.height !== alto) {
-      lienzo.width = ancho;
-      lienzo.height = alto;
-      ultimo = '';
-    }
+    pxPorUnidad = Math.max(raiz.offsetHeight - escena.offsetHeight, 1) / inicios[n];
     previo.clear();
   };
 
   /** Posición del scroll, en unidades de ritmo (vh) desde el principio de la sección. */
   const posicion = (scrollY: number) =>
-    Math.min(Math.max((scrollY - arriba) / pxPorUnidad, 0), n * tramo);
+    Math.min(Math.max((scrollY - arriba) / pxPorUnidad, 0), inicios[n]);
 
-  /** Segundo del recorrido para una posición. */
+  /** Tramo en el que cae una posición. */
+  const tramoDe = (s: number) => {
+    let i = 0;
+    while (i < n - 1 && s >= inicios[i + 1]) i++;
+    return i;
+  };
+
+  /** Segundo del vídeo para una posición: avanza la distancia del tramo, no el tiempo. */
   const tiempoPara = (s: number) => {
-    const i = Math.min(Math.floor(s / tramo), n - 1);
-    const local = s - i * tramo;
-    const desde = tiempos[i] ?? 0;
-    const hasta = i < n - 1 ? (tiempos[i + 1] ?? duracion) : duracion;
-    if (local <= lectura) return desde;
-    return desde + avanceCamara(Math.min((local - lectura) / trayecto, 1)) * (hasta - desde);
+    const i = tramoDe(s);
+    const { lectura, trayecto } = tramos[i];
+    const local = s - inicios[i];
+    if (local <= lectura) return tiempos[i];
+    const desde = distancias[i];
+    const hasta = distancias[i + 1];
+    return tiempoEn(
+      desde + avanceCamara(Math.min((local - lectura) / trayecto, 1)) * (hasta - desde),
+    );
   };
 
   /** Cuánto ha entrado (0..1) y cuánto queda (0..1) del panel j. */
   const visibilidad = (s: number, j: number) => {
-    const inicio = j * tramo;
-    const fin = inicio + lectura;
-    const e = ENTRADA_TEXTO * trayecto;
-    const x = SALIDA_TEXTO * trayecto;
+    const inicio = inicios[j];
+    const fin = inicio + tramos[j].lectura;
+    const e = j === 0 ? 1 : ENTRADA_TEXTO * tramos[j - 1].trayecto;
+    const x = SALIDA_TEXTO * tramos[j].trayecto;
     const entra = j === 0 ? 1 : limitar((s - (inicio - e)) / e);
     const queda = j === n - 1 ? 1 : 1 - limitar((s - fin) / x);
     return { entra, queda };
   };
 
-  /** Opacidad (0..1) de la foto nítida de la parada k. */
-  const opacidadFoto = (s: number, k: number, conSecuencia: boolean) => {
-    const inicio = k * tramo;
-    const fin = inicio + lectura;
-    if (conSecuencia) {
-      const m = MARGEN_FOTO * trayecto;
-      const llega = k === 0 ? 1 : limitar((s - (inicio - m)) / m);
-      const sale = 1 - limitar((s - fin) / m);
-      return Math.min(llega, sale);
-    }
-    // Sin secuencia, las fotos se relevan a mitad de cada trayecto.
-    const medio = 0.2 * trayecto;
-    const llega = k === 0 ? 1 : limitar((s - (inicio - trayecto / 2 - medio / 2)) / medio);
-    const sale = k === n - 1 ? 1 : 1 - limitar((s - (fin + trayecto / 2 - medio / 2)) / medio);
+  /** Opacidad (0..1) de la foto de la parada k cuando no hay vídeo: relevo a mitad de trayecto. */
+  const opacidadFoto = (s: number, k: number) => {
+    const llegada = k === 0 ? 0 : inicios[k] - tramos[k - 1].trayecto / 2;
+    const ida = k === n - 1 ? 0 : inicios[k + 1] - tramos[k].trayecto / 2;
+    const relevoLlega = k === 0 ? 1 : RELEVO_FOTO * tramos[k - 1].trayecto;
+    const relevoSale = k === n - 1 ? 1 : RELEVO_FOTO * tramos[k].trayecto;
+    const llega = k === 0 ? 1 : limitar((s - (llegada - relevoLlega / 2)) / relevoLlega);
+    const sale = k === n - 1 ? 1 : 1 - limitar((s - (ida - relevoSale / 2)) / relevoSale);
     return Math.min(llega, sale);
   };
 
@@ -169,8 +151,11 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
       const { entra, queda } = visibilidad(s, j);
       const visible = entra > 0 && queda > 0;
       const activo = entra * queda > 0.5;
-      estilo(panel, `${r3(queda)}|${visible}|${activo}`, () => {
-        panel.style.opacity = String(r3(queda));
+      // El panel (en escritorio, la tarjeta) aparece en la primera mitad de la entrada, a la
+      // vez que su primera pieza: así no se ve una tarjeta vacía esperando al texto.
+      const opacidad = Math.min(queda, limitar(entra * 2));
+      estilo(panel, `${r3(opacidad)}|${r3(queda)}|${visible}|${activo}`, () => {
+        panel.style.opacity = String(r3(opacidad));
         panel.style.transform =
           reducido || queda === 1 ? '' : `translateY(${r3((queda - 1) * 12)}px)`;
         panel.style.visibility = visible ? 'visible' : 'hidden';
@@ -189,22 +174,19 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
       });
     });
     if (pista) {
-      const p = 1 - limitar(s / (0.3 * lectura));
+      const p = 1 - limitar(s / (0.3 * tramos[0].lectura));
       estilo(pista, String(r3(p)), () => {
         pista.style.opacity = String(r3(p));
       });
     }
   };
 
-  const pintarFotos = (s: number, conSecuencia: boolean) => {
+  /** Con el vídeo pintando, las fotos (su mismo fotograma) se apartan. */
+  const pintarFotos = (s: number, conVideo: boolean) => {
     fotos.forEach((foto, k) => {
-      const o = opacidadFoto(s, k, conSecuencia);
-      estilo(foto, `${r3(o)}|${conSecuencia}`, () => {
+      const o = conVideo ? 0 : opacidadFoto(s, k);
+      estilo(foto, String(r3(o)), () => {
         foto.style.opacity = String(r3(o));
-        foto.style.filter =
-          !conSecuencia || reducido || o === 0 || o === 1
-            ? ''
-            : `blur(${r3((1 - o) * DESENFOQUE)}px)`;
         foto.toggleAttribute('data-visible', o > 0.5);
       });
     });
@@ -212,54 +194,20 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
 
   const pintarZoom = (s: number) => {
     if (reducido) return;
-    const i = Math.min(Math.floor(s / tramo), n - 1);
-    const u = limitar((s - i * tramo) / tramo);
+    const i = tramoDe(s);
+    const u = limitar((s - inicios[i]) / (inicios[i + 1] - inicios[i]));
     const z = 1 + ZOOM * Math.sin(Math.PI * u);
     estilo(zoom, String(r3(z)), () => {
       zoom.style.transform = z === 1 ? '' : `scale(${r3(z)})`;
     });
   };
 
-  // ---------- secuencia de fotogramas ----------
-  const base = movil.matches ? raiz.dataset.movil : raiz.dataset.escritorio;
-  const imagenes: (HTMLImageElement | undefined)[] = new Array(total);
-  /** 0: sin pedir, 1: cargando, 2: lista, 3: falló. */
-  const estado = new Uint8Array(total);
-  const primeraPasada: number[] = [];
-  for (let k = 0; k < total; k += SALTO_INICIAL) primeraPasada.push(k);
-  primeraPasada.push(total - 1);
-  let enCurso = 0;
+  // ---------- vídeo, servido como Blob ----------
   let listo = false;
-  let actual = 0;
-  let ultimo = '';
-
-  const fotogramaActual = () => Math.min(Math.max(actual * fps, 0), total - 1);
-
-  const siguiente = (): number => {
-    while (primeraPasada.length) {
-      const k = primeraPasada.shift()!;
-      if (estado[k] === 0) return k;
-    }
-    const centro = Math.round(fotogramaActual());
-    for (let d = 0; d < total; d++) {
-      if (centro + d < total && estado[centro + d] === 0) return centro + d;
-      if (centro - d >= 0 && estado[centro - d] === 0) return centro - d;
-    }
-    return -1;
-  };
-
-  // ---------- vídeo en móvil: la misma secuencia como <video>, servido como Blob ----------
-  // Un Blob siempre es buscable; con GOP 4 y un seek por vez, el scrub va fluido en el móvil.
-  let modoVideo = false;
-  let enCanvas = false;
   let tocado = false;
+  let actual = 0;
   /** Último instante con imagen: pedir justo `duration` puede dejar el vídeo en negro. */
   const finVideo = (total - 1) / fps;
-  const marcarListo = (el: HTMLElement) => {
-    listo = true;
-    el.classList.replace('opacity-0', 'opacity-100');
-    raiz.dataset.listo = '';
-  };
   /** Pide el instante `t` solo cuando el seek anterior ha terminado (no se acumulan). */
   const sincronizarVideo = (t: number) => {
     const destino = Math.min(t, finVideo);
@@ -281,22 +229,26 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
   };
   window.addEventListener('touchstart', alPrimerToque, { once: true, passive: true });
   window.addEventListener('pointerdown', alPrimerToque, { once: true, passive: true });
+
+  let conVideo = false;
   video.addEventListener('seeked', () => {
     raiz.dataset.fotograma = String(Math.round(video.currentTime * fps));
-    // La foto de la parada hace de póster hasta que el vídeo ha pintado un fotograma de
-    // verdad (el primer seek terminado), para no enseñar un vídeo en blanco en iOS.
-    if (modoVideo && !listo) marcarListo(video);
+    // La foto hace de póster hasta que el vídeo ha pintado un fotograma de verdad (el primer
+    // seek terminado), para no enseñar un vídeo en blanco en iOS.
+    if (conVideo && !listo) {
+      listo = true;
+      video.classList.replace('opacity-0', 'opacity-100');
+      raiz.dataset.listo = '';
+    }
     despertar();
   });
-  const pasarACanvas = () => {
-    if (enCanvas) return;
-    enCanvas = true;
-    modoVideo = false;
+  const sinVideo = () => {
+    conVideo = false;
     listo = false;
     video.classList.replace('opacity-100', 'opacity-0');
     video.removeAttribute('src');
     raiz.removeAttribute('data-listo');
-    bombear();
+    despertar();
   };
   const cargarVideo = (url: string) => {
     const control = new AbortController();
@@ -314,7 +266,7 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
         video.addEventListener(
           'loadedmetadata',
           () => {
-            modoVideo = true;
+            conVideo = true;
             // Un primer seek al punto actual: su `seeked` revela el vídeo.
             video.currentTime = Math.min(actual, finVideo);
             despertar();
@@ -328,72 +280,13 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
           },
           { once: true },
         );
-        video.addEventListener('error', pasarACanvas, { once: true });
+        video.addEventListener('error', sinVideo, { once: true });
         video.src = URL.createObjectURL(blob);
       })
       .catch(() => {
         clearTimeout(aviso);
-        pasarACanvas();
+        sinVideo();
       });
-  };
-
-  const bombear = () => {
-    while (enCurso < PARALELO) {
-      const k = siguiente();
-      if (k < 0) return;
-      estado[k] = 1;
-      enCurso++;
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = `${base}${String(k + 1).padStart(4, '0')}.webp`;
-      img
-        .decode()
-        .then(() => {
-          imagenes[k] = img;
-          estado[k] = 2;
-          ultimo = '';
-          despertar();
-        })
-        .catch(() => {
-          estado[k] = 3;
-        })
-        .finally(() => {
-          enCurso--;
-          bombear();
-        });
-    }
-  };
-
-  const cercano = (k: number): number => {
-    for (let d = 0; d < total; d++) {
-      if (k - d >= 0 && estado[k - d] === 2) return k - d;
-      if (k + d < total && estado[k + d] === 2) return k + d;
-    }
-    return -1;
-  };
-
-  const pintar = (img: HTMLImageElement, alfa: number) => {
-    const escala = Math.max(lienzo.width / img.naturalWidth, lienzo.height / img.naturalHeight);
-    const w = img.naturalWidth * escala;
-    const h = img.naturalHeight * escala;
-    ctx.globalAlpha = alfa;
-    ctx.drawImage(img, (lienzo.width - w) / 2, (lienzo.height - h) / 2, w, h);
-  };
-
-  const dibujar = () => {
-    const f = fotogramaActual();
-    const k = Math.floor(f);
-    const mezcla = f - k;
-    const a = cercano(k);
-    if (a < 0) return;
-    const b = a === k && mezcla > 0.02 && k + 1 < total && estado[k + 1] === 2 ? k + 1 : -1;
-    const clave = `${a}|${b}|${b < 0 ? 0 : Math.round(mezcla * 24)}`;
-    if (clave === ultimo) return;
-    ultimo = clave;
-    pintar(imagenes[a]!, 1);
-    if (b >= 0) pintar(imagenes[b]!, mezcla);
-    raiz.dataset.fotograma = String(a);
-    if (!listo) marcarListo(lienzo);
   };
 
   // ---------- bucle: solo corre con la sección en pantalla ----------
@@ -405,7 +298,7 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
     if (!visible) return;
     const s = posicion(window.scrollY);
     pintarPaneles(s);
-    pintarFotos(s, !reducido && listo);
+    pintarFotos(s, listo);
     pintarZoom(s);
     if (reducido) return;
     const t = tiempoPara(s);
@@ -418,8 +311,8 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
       if (Math.abs(t - actual) < 0.001) actual = t;
     }
     antes = actual === t ? 0 : ahora;
-    if (modoVideo) sincronizarVideo(actual);
-    else dibujar();
+    // Si el vídeo aún está buscando, su `seeked` vuelve a despertar el bucle.
+    if (conVideo) sincronizarVideo(actual);
     if (actual !== t) pendiente = requestAnimationFrame(paso);
   };
   function despertar() {
@@ -449,7 +342,6 @@ export function iniciarRecorrido(raiz: HTMLElement): void {
   actual = tiempoPara(posicion(window.scrollY));
   despertar();
   if (reducido) return;
-  // En móvil se baja el vídeo; la secuencia de imágenes solo si el vídeo falla.
-  if (movil.matches && raiz.dataset.videoMovil) cargarVideo(raiz.dataset.videoMovil);
-  else bombear();
+  const url = movil.matches ? raiz.dataset.videoMovil : raiz.dataset.videoEscritorio;
+  if (url) cargarVideo(url);
 }
