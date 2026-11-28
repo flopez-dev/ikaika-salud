@@ -6,14 +6,12 @@
 /**
  * Paradas del recorrido por la clínica.
  *
- * `foto` es la foto real del sitio (1080×1920, de las originales de la clínica): mientras se
- * lee la parada se ve esa foto, nítida, encima de la secuencia; también es la vista con
- * movimiento reducido o sin JS.
- *
- * `tiempo` es el fotograma de la secuencia (24 fps) más parecido a esa foto, medido con SSIM,
- * escrito como `fotograma / 24`. Que sea un fotograma entero evita que el canvas mezcle dos
- * en la parada, y que sea el más parecido hace invisible el paso entre foto y secuencia. Si
- * cambia el montaje, hay que volver a medirlo.
+ * El recorrido es un vídeo real de la clínica, continuo y sin cortes (848×464, 30 fps).
+ * `tiempo` es el fotograma del vídeo en el que se para la cámara, escrito como
+ * `fotograma / 30`: uno con poco movimiento (nítido) y con lo importante en el centro, que es
+ * lo que queda en móvil. `foto` es ese mismo fotograma en WebP: póster mientras carga el vídeo,
+ * respaldo si falla y la vista con movimiento reducido o sin JS. Si cambia el vídeo, hay que
+ * volver a elegir los fotogramas y a sacar las fotos.
  */
 export interface Parada {
   id: string;
@@ -26,24 +24,27 @@ export interface Parada {
   enlaces: { texto: string; href: string }[];
 }
 
-export const duracionRecorrido = 26.46;
+/** Duración del vídeo (s) y fotogramas por segundo. */
+export const duracionRecorrido = 73.6;
+export const fotogramas = { total: 2208, fps: 30 } as const;
 
 /**
- * Secuencia de fotogramas (WebP, 24 fps) en public/recorrido/m (540×960, móvil) y
- * public/recorrido/d (720×1280, escritorio), numerados 0001.webp…
- */
-export const fotogramas = { total: 635, fps: 24 } as const;
-
-/**
- * Ritmo del scroll, en alturas de pantalla (vh) por parada: `lectura` con el texto visible y
- * la cámara en la parada, y `trayecto` con la cámara avanzando hasta la siguiente. En móvil
- * es más corto: el dedo recorre menos pantalla por gesto y un tramo largo sin cambios parece
- * que no responde.
+ * Ritmo del scroll, en alturas de pantalla (vh). Cada parada tiene una `lectura` (texto visible
+ * y la cámara quieta en la parada) y un trayecto (la cámara avanza hasta la siguiente). Los
+ * trayectos del vídeo duran de 4 a 30 s, así que el del scroll es proporcional a su duración
+ * (`vhPorSegundo`), con un mínimo. En móvil es más corto: el dedo recorre menos pantalla por
+ * gesto y un tramo largo sin cambios parece que no responde.
  */
 export const ritmo = {
-  movil: { lectura: 45, trayecto: 85 },
-  escritorio: { lectura: 80, trayecto: 120 },
+  movil: { lectura: 45, vhPorSegundo: 5, trayectoMinimo: 60 },
+  escritorio: { lectura: 80, vhPorSegundo: 8, trayectoMinimo: 80 },
 } as const;
+
+export type Ritmo = (typeof ritmo)[keyof typeof ritmo];
+export interface Tramo {
+  lectura: number;
+  trayecto: number;
+}
 
 export const hero = {
   titulo: 'Clínica de fisioterapia en Albacete — Ikaika Salud',
@@ -57,7 +58,7 @@ export const paradas: Parada[] = [
   {
     id: 'parada-instalaciones',
     lugar: 'Instalaciones',
-    tiempo: 78 / 24,
+    tiempo: 120 / 30,
     foto: '/recorrido/parada-2.webp',
     titulo: 'Instalaciones',
     textos: [
@@ -69,7 +70,7 @@ export const paradas: Parada[] = [
   {
     id: 'parada-fisioterapia',
     lugar: 'Sala de tratamiento',
-    tiempo: 269 / 24,
+    tiempo: 360 / 30,
     foto: '/recorrido/parada-3.webp',
     titulo: 'Fisioterapia',
     textos: [
@@ -80,7 +81,7 @@ export const paradas: Parada[] = [
   {
     id: 'parada-suelo-pelvico',
     lugar: 'Sala de tratamiento',
-    tiempo: 447 / 24,
+    tiempo: 987 / 30,
     foto: '/recorrido/parada-4.webp',
     titulo: 'Fisioterapia de suelo pélvico',
     textos: [
@@ -95,7 +96,7 @@ export const paradas: Parada[] = [
   {
     id: 'parada-ejercicio',
     lugar: 'Sala de ejercicio',
-    tiempo: 533 / 24,
+    tiempo: 1869 / 30,
     foto: '/recorrido/parada-5.webp',
     titulo: 'Entrenamiento funcional',
     textos: [
@@ -108,6 +109,18 @@ export const paradas: Parada[] = [
     ],
   },
 ];
+
+/**
+ * Tramos del recorrido, uno por parada más el del titular (el primero): su lectura y el
+ * trayecto hasta la parada siguiente (el último, hasta el final del vídeo).
+ */
+export const tramos = (r: Ritmo): Tramo[] => {
+  const tiempos = [0, ...paradas.map((p) => p.tiempo), duracionRecorrido];
+  return tiempos.slice(0, -1).map((t, i) => ({
+    lectura: r.lectura,
+    trayecto: Math.max(r.trayectoMinimo, Math.round((tiempos[i + 1] - t) * r.vhPorSegundo)),
+  }));
+};
 
 export const serviciosIntro =
   'Fisioterapia en Albacete | Clínica Ikaika Salud te ofrece atención integral en salud, suelo pélvico, embarazo, postparto, pilates terapéutico, ejercicio funcional y recuperación de lesiones deportivas, para mejorar tu salud física y calidad de vida.';

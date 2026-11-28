@@ -5,7 +5,7 @@ común de las landings de clientes de Sayora), TypeScript strict. Copy del sitio
 (`lang="es"`); código, comentarios y mensajes de commit, también en español.
 
 La home es una landing de una página que empieza con un **recorrido por la clínica controlado
-por el scroll** (vídeo vertical generado con Higgsfield a partir de fotos reales) y sigue con
+por el scroll** (vídeo real de la clínica, continuo y sin cortes) y sigue con
 por qué elegirnos, el equipo, preguntas frecuentes y contacto. Los textos y datos salen de la
 web actual, https://ikaikasalud.es/ (sin precios, testimonios ni cifras: no los tiene, y no se
 inventan). Falta la marca (paleta y logo): el tema es provisional. Lo que no se sepa se queda
@@ -30,31 +30,30 @@ como `{{marcador}}`.
   depende de `SITE_URL`/`BASE_PATH`, y con `NOINDEX_SITE=true` cierra todo).
 - `src/layouts/Base.astro` — layout único: `<head>` (canonical, Open Graph, favicon, `noindex`) y
   el enlace «Ir al contenido». Toda página lleva `<main id="main">`.
-- `src/components/` — una sección por componente. `Recorrido.astro` es la escena fija (imagen
-  + texto de la parada) dentro de una sección alta; `Icono.astro`, los iconos de Phosphor en
-  línea.
-- `src/scripts/recorrido.ts` — scroll → parada y fotograma. Cada parada es un tramo de
-  `lectura` (texto visible, cámara en la parada) + `trayecto` (la cámara avanza), más corto en
-  móvil que en escritorio. Todo lo que se mueve (texto que entra escalonado y sale, fundido
-  foto ↔ secuencia, acercamiento) se calcula de la posición del scroll en cada fotograma, sin
-  transiciones CSS por tiempo; en táctil la imagen va pegada al dedo (sin suavizado). En móvil
-  el texto va sobre la imagen con un velo `neutral`, sin tarjeta. En móvil la imagen es
-  `public/recorrido/m.mp4` (540×960, GOP 4) servido como Blob y puesto con `currentTime`, con
-  un solo seek pendiente a la vez; si falla o tarda más de 20 s, cae a la secuencia WebP
-  pintada en `<canvas>`, que es la de escritorio. Con movimiento reducido no descarga nada y
-  enseña la foto de la parada. Si cambia el montaje, regenerar también `m.mp4` desde
-  `recorrido_master.mp4` (ffmpeg: `scale=540:-2`, `-crf 23`, `-g 4`, `-movflags +faststart`).
+- `src/components/` — una sección por componente. `Recorrido.astro` es la escena fija (vídeo a
+  pantalla completa + texto de la parada: abajo con un velo `neutral` en móvil, en una tarjeta
+  `neutral` a la izquierda en escritorio) dentro de una sección alta; `Icono.astro`, los iconos
+  de Phosphor en línea.
+- `src/scripts/recorrido.ts` — scroll → parada e instante del vídeo. Cada parada es un tramo de
+  `lectura` (texto visible, cámara quieta en la parada) + `trayecto` (la cámara avanza), con el
+  trayecto proporcional a lo que dura ese trozo del vídeo y más corto en móvil. Todo lo que se
+  mueve (texto que entra escalonado y sale, acercamiento) se calcula de la posición del scroll
+  en cada fotograma, sin transiciones CSS por tiempo; en táctil el vídeo va pegado al dedo (sin
+  suavizado). El vídeo se sirve como Blob y se pone con `currentTime`, con un solo seek
+  pendiente a la vez: `d.mp4` en escritorio, `m.mp4` en móvil. Si falla o tarda más de 20 s, se
+  quedan las fotos de las paradas relevándose con el scroll. Con movimiento reducido no descarga
+  nada y enseña la foto de la parada.
 - `src/lib/` — datos fuera del marcado: `sitio.ts`, `contacto.ts` (teléfono, WhatsApp,
-  horario, legales), `recorrido.ts` (paradas con su segundo del recorrido, `ritmo` del
-  scroll por dispositivo, `fotogramas`, motivos, equipo, FAQ) y `withBase.ts`.
-- `public/recorrido/` — `m/` (540×960, móvil) y `d/` (720×1280, escritorio): 635 fotogramas
-  a 24 fps, `0001.webp`…, y `parada-N.webp`: la foto original de cada parada (1080×1920),
-  que se ve nítida encima de la secuencia mientras se lee la parada. Si cambia el montaje,
-  hay que regenerar las dos secuencias y volver a medir los `tiempo` de `src/lib/recorrido.ts`
-  (fotograma más parecido a cada foto, con SSIM). El
-  montaje sale de `~/Documents/recorrido-ikaika/`
-  (`montar_scroll_v4.sh`, variante `salida_fluida_t7`); los clips crudos están en
-  `src/photos/`, que no se sube al repo.
+  horario, legales), `recorrido.ts` (paradas con su fotograma del vídeo, `ritmo` y `tramos` del
+  scroll por dispositivo, servicios, motivos, equipo, FAQ) y `withBase.ts`.
+- `public/recorrido/` — el vídeo real (original: `VideoIkaika.MOV`, 848×464, 30 fps, 73,6 s;
+  no se sube al repo) en `d.mp4` (escritorio, nativo) y `m.mp4` (móvil, recorte central 9:16), y
+  `parada-N.webp`: el fotograma de cada parada (la 1 es el fotograma 0), que hace de póster y de
+  respaldo. Si cambia el vídeo, regenerar todo y volver a elegir los `tiempo` de
+  `src/lib/recorrido.ts` (fotograma con poco movimiento y lo importante en el centro):
+  - `d.mp4`: `ffmpeg -i VideoIkaika.MOV -an -vf "unsharp=5:5:0.6:5:5:0.0" -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -g 8 -keyint_min 8 -sc_threshold 0 -movflags +faststart d.mp4`
+  - `m.mp4`: igual con `-vf "crop=262:464,unsharp=…"`, `-crf 23 -g 4 -keyint_min 4`.
+  - Fotos: `ffmpeg -i VideoIkaika.MOV -vf "select='eq(n\,FOTOGRAMA)'" -fps_mode passthrough -frames:v 1 -c:v libwebp -quality 85 parada-N.webp`.
 - `src/styles/global.css` — Tailwind, daisyUI, el tema `ikaika`, Manrope y los estilos de
   texto con nombre (`heading-1`, `body-3`, `caption-3`…). Único `.css`.
 
